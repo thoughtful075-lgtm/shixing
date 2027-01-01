@@ -1,0 +1,63 @@
+name: Android 15 smoke test
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Shixing APK run ID (defaults to latest on main)
+        required: false
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/smoke.yml
+      - .github/scripts/smoke.py
+permissions:
+  actions: read
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Download and check the selected build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.run_id }}
+        run: |
+          if [[ -z "$SOURCE_RUN" ]]; then
+            SOURCE_RUN=$(gh run list --workflow android.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          fi
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          echo "Testing build $SOURCE_RUN"
+          gh run download "$SOURCE_RUN" --name Shixing-Android
+          sha256sum -c Shixing-debug.apk.sha256
+      - name: Prepare Android 15 emulator
+        run: |
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-35;google_apis;x86_64"
+          "$tools/sdkmanager" "$image" "emulator" "platform-tools" > /tmp/sdk-report.txt
+          echo no | "$tools/avdmanager" create avd --name shixing --package "$image" --device pixel_6 --force
+      - name: Install, launch and test the app on API 35
+        run: |
+          mkdir -p screenshots
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          "$ANDROID_HOME/emulator/emulator" -avd shixing -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect -cores 2 -memory 3072 > /tmp/emulator.log 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 210 bash -c 'adb wait-for-device; until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == "1" ]]; do sleep 2; done' || { tail -40 /tmp/emulator.log; exit 1; }
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb install -r Shixing-debug.apk
+          python3 .github/scripts/smoke.py
+      - name: Collect emulator screens
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Android-15-check
+          path: screenshots/
+          retention-days: 7
+          if-no-files-found: ignore
