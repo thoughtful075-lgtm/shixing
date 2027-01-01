@@ -70,6 +70,28 @@ jobs:
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
           adb install -r Shixing-debug.apk
+          # Two standalone launcher apps, one selected and one left unrestricted.
+          bt="$ANDROID_HOME/build-tools/34.0.0"
+          tmp=$(mktemp -d)
+          keytool -genkeypair -keystore "$tmp/fixture.jks" -storepass android -keypass android -alias fixture -keyalg RSA -validity 2 -dname "CN=Emulator Test"
+          for app in alpha beta; do
+            cat > "$tmp/AndroidManifest.xml" <<EOF
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.shixing.$app">
+            <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+            <application android:hasCode="false" android:label="AAA $app">
+              <activity android:name="android.app.Activity" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+            "$bt/aapt2" link -I "$ANDROID_HOME/platforms/android-35/android.jar" --manifest "$tmp/AndroidManifest.xml" -o "$tmp/$app.apk"
+            "$bt/apksigner" sign --ks "$tmp/fixture.jks" --ks-pass pass:android "$tmp/$app.apk"
+            adb install "$tmp/$app.apk"
+          done
           python3 .github/scripts/smoke.py
       - name: Collect emulator screens
         if: always()
