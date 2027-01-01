@@ -14,7 +14,7 @@ import java.util.Set;
 final class Apps {
     static Set<String> protectedPackages(Context c) {
         Set<String> safe = new HashSet<>(Arrays.asList(c.getPackageName(),
-                "android", "com.android.settings", "com.android.systemui",
+                "com.shixing.app", "android", "com.android.settings", "com.android.systemui",
                 "com.android.phone", "com.android.incallui", "com.android.emergency",
                 "com.android.permissioncontroller", "com.google.android.permissioncontroller"));
         PackageManager pm = c.getPackageManager();

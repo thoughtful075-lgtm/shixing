@@ -1,6 +1,5 @@
 package com.shixing.app;
 
-import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.TimePickerDialog;
@@ -15,7 +14,6 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
-import android.view.accessibility.AccessibilityManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -109,6 +107,7 @@ public final class MainActivity extends Activity {
     @Override protected void onPause() {
         running = false;
         handler.removeCallbacks(tick);
+        handler.removeCallbacks(statusCheck);
         sky.animateSky(false);
         super.onPause();
     }
@@ -233,7 +232,7 @@ public final class MainActivity extends Activity {
             append(body, action(this, "开始专注", true, () -> {ledger.startFocus(duration); render();}), 14);
         }
         append(body, label(this, serviceEnabled() && !ledger.selected().isEmpty()
-                ? "正在守护 " + ledger.selected().size() + " 个应用" : "仅计时   ·   可在「守护」开启应用提醒",
+                ? "正在守护 " + ledger.selected().size() + " 个应用" : "仅计时   ·   去「守护」开启拦截",
                 13, SOFT, false), 13);
     }
 
@@ -248,28 +247,85 @@ public final class MainActivity extends Activity {
     }
 
     private boolean serviceEnabled() {
-        AccessibilityManager a = getSystemService(AccessibilityManager.class);
-        if (a == null) return false;
-        for (AccessibilityServiceInfo info : a.getEnabledAccessibilityServiceList(
-                AccessibilityServiceInfo.FEEDBACK_ALL_MASK)) {
-            ResolveInfo r = info.getResolveInfo();
-            if (r != null && r.serviceInfo != null && getPackageName().equals(r.serviceInfo.packageName)
-                    && Guard.class.getName().equals(r.serviceInfo.name)) return true;
-        }
-        return false;
+        return Guard.active && Guard.useAllowed(this) && Settings.canDrawOverlays(this);
     }
+
+    private boolean starting;
+    private final Runnable statusCheck = new Runnable() {
+        @Override public void run() {
+            if (!running || page != 2) return;
+            if (starting && (Guard.active || !Guard.issue.isEmpty())) {
+                starting = false;
+                render();
+            } else if (previousActive != Guard.active || !lastIssue.equals(Guard.issue)) render();
+            else handler.postDelayed(this, 650);
+        }
+    };
+    private boolean previousActive;
+    private String lastIssue = "";
 
     private void settings() {
         title("应用守护");
-        note("选择想少刷的应用。请保留支付、通信、出行等必要应用的正常使用。");
-        line("选择应用      " + ledger.selected().size() + " 个已选", this::chooseApps);
-        line("无障碍服务      " + (serviceEnabled() ? "已开启" : "未开启"), this::explainService);
-        note("全部受限应用共享每日额度。按申请时长扣减，提前退出不返还。每天零点重置。");
+        boolean usage = Guard.useAllowed(this), overlay = Settings.canDrawOverlays(this);
+        boolean on = Guard.active && usage && overlay;
+        previousActive = Guard.active;
+        lastIssue = Guard.issue;
+        if (on || !lastIssue.isEmpty()) starting = false;
+        handler.removeCallbacks(statusCheck);
+        handler.postDelayed(statusCheck, 650);
+        int count = ledger.selected().size();
+        String state = on ? "守护中   ·   本次已弹出 " + Guard.prompts + " 次"
+                : starting ? "正在启动…" : "守护未启动";
+        TextView status = label(this, state, 16, on ? MINT : GOLD, true);
+        status.setGravity(Gravity.START);
+        append(body, status, 9);
+        if (!lastIssue.isEmpty()) note(lastIssue);
+        if (!on) note("无需无障碍。只在本机识别前台应用，用悬浮窗提醒你停一下。不读取屏幕内容，不联网。");
+        line("选择应用      " + count + " 个已选", this::chooseApps);
+        line("使用情况访问权限      " + (usage ? "已允许" : "去开启"),
+                () -> permissionPage(true));
+        line("悬浮窗      " + (overlay ? "已允许" : "去开启"),
+                () -> permissionPage(false));
+        if (!on) {
+            append(body, action(this, "启动守护", true, () -> {
+                if (count == 0) { chooseApps(); return; }
+                if (!Guard.useAllowed(this)) { permissionPage(true); return; }
+                if (!Settings.canDrawOverlays(this)) { permissionPage(false); return; }
+                try {
+                    Guard.issue = "";
+                    starting = true;
+                    startForegroundService(new Intent(this, Guard.class));
+                    render();
+                    handler.postDelayed(() -> {
+                        if (starting && !Guard.active) {
+                            starting = false;
+                            Guard.issue = "启动未完成，请重试或检查后台运行设置";
+                            if (running && page == 2) render();
+                        }
+                    }, 5000);
+                } catch (RuntimeException e) {
+                    starting = false;
+                    Guard.issue = "系统未允许启动，请检查后台运行设置";
+                    render();
+                }
+            }), 14);
+            note("请在系统设置里找到「拾星·守护版」并授权。完成后回到这里启动守护，手机重启后需重新启动。");
+        } else {
+            append(body, action(this, "测试拦截", true, this::test), 12);
+            line("停止守护", () -> { stopService(new Intent(this, Guard.class)); handler.postDelayed(statusCheck,180); });
+            note("测试会结束所选应用的临时放行并打开它。看到拦截页后点「退出应用」，再返回这里查看弹出次数。");
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                line("允许通知，方便随时停止守护", () ->
+                        requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 7));
+            }
+        }
+        note("每个应用分别计次，共享每日总时长，零点重置。按申请时长扣减，提前退出不返还。");
         int budget = ledger.value("budget"), cap = ledger.value("cap");
-        line("每日时长      " + (budget == 0 ? "不限" : budget + " 分钟"), () ->
-            chooseNumber("每日时长", "budget", new int[]{0,15,30,45,60,90,120}, " 分钟"));
-        line("每日放行      " + (cap == 0 ? "不限" : cap + " 次"), () ->
-            chooseNumber("每日放行次数", "cap", new int[]{0,1,3,5,8,10,15}, " 次"));
+        line("每日总时长      " + (budget == 0 ? "不限" : budget + " 分钟"), () ->
+            chooseNumber("每日总时长", "budget", new int[]{0,15,30,45,60,90,120}, " 分钟"));
+        line("每个应用每日放行      " + (cap == 0 ? "不限" : cap + " 次"), () ->
+            chooseNumber("每个应用每日放行次数", "cap", new int[]{0,1,3,5,8,10,15}, " 次"));
         boolean quiet = ledger.p.getBoolean("quiet", false);
         line("定时限制      " + (quiet ? "已开启" : "已关闭"), () -> {
             ledger.p.edit().putBoolean("quiet", !quiet).apply();
@@ -279,17 +335,34 @@ public final class MainActivity extends Activity {
             line("开始时间      " + clock(ledger.start()), () -> chooseTime(true));
             line("结束时间      " + clock(ledger.end()), () -> chooseTime(false));
         }
-        note("专注中、受限时段或没有剩余额度时，仍可紧急使用 1 分钟。要停止提醒，可在系统无障碍设置中关闭拾星。");
+        note("请不要限制支付、通信和出行等必要应用。专注、休息时段或额度用完后仍可紧急使用 1 分钟。");
     }
 
-    private void explainService() {
-        new AlertDialog.Builder(this).setTitle("启用或关闭应用守护")
-                .setMessage("拾星使用无障碍服务接收窗口切换时的应用包名，检查是否需要提醒。选择离开时会返回桌面。\n\n星星来源和统计只保存在此设备。拾星不读取屏幕内容，不联网。\n\n请在系统设置中找到「拾星应用守护」并手动切换。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("打开系统设置", (d, w) -> {
-                    try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
-                    catch (android.content.ActivityNotFoundException e) { toast("请在系统设置中搜索无障碍"); }
-                }).show();
+    private void test() {
+        List<String> ids = new ArrayList<>(ledger.selected());
+        String[] labels = new String[ids.size()];
+        for (int i=0; i<ids.size(); i++) labels[i] = Apps.label(this, ids.get(i));
+        new AlertDialog.Builder(this).setTitle("选择应用进行测试")
+                .setItems(labels, (dialog, index) -> {
+                    String id = ids.get(index);
+                    Intent launch = getPackageManager().getLaunchIntentForPackage(id);
+                    if (launch == null) { toast("未找到应用，请重新选择"); return; }
+                    try {
+                        startService(new Intent(this, Guard.class).setAction(Guard.TEST).putExtra("target", id));
+                        startActivity(launch);
+                    } catch (RuntimeException e) { toast("请从桌面手动打开应用测试"); }
+                }).setNegativeButton("取消",null).show();
+    }
+
+    private void permissionPage(boolean usage) {
+        String action = usage ? Settings.ACTION_USAGE_ACCESS_SETTINGS : Settings.ACTION_MANAGE_OVERLAY_PERMISSION;
+        String hint = usage ? "使用情况访问权限" : "悬浮窗（显示在其他应用上层）";
+        try {
+            startActivity(new Intent(action, android.net.Uri.parse("package:" + getPackageName())));
+        } catch (RuntimeException e) {
+            try { startActivity(new Intent(action)); }
+            catch (RuntimeException ignored) { toast("请在系统设置中搜索" + hint); }
+        }
     }
 
     private void chooseApps() {
@@ -312,6 +385,7 @@ public final class MainActivity extends Activity {
                     if (on) enabled.add(ids.get(w)); else enabled.remove(ids.get(w));
                 }).setPositiveButton("保存", (d,w) -> {
                     ledger.p.edit().putStringSet("blocked", new HashSet<>(enabled)).apply();
+                    if (enabled.isEmpty() && Guard.active) stopService(new Intent(this, Guard.class));
                     render();
                 }).setNegativeButton("取消",null).show();
     }

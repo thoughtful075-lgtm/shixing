@@ -1,7 +1,5 @@
 <resources>
-    <string name="app_name">拾星</string>
-    <string name="service_name">拾星应用守护</string>
-    <string name="service_description">只使用窗口切换事件中的应用包名，在所选应用上显示时间提醒。仅当你选择离开时返回桌面。不读取屏幕内容，不上传数据。可随时在此关闭。</string>
+    <string name="app_name">拾星·守护版</string>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">#080E22</item>
         <item name="android:colorAccent">#98E7DC</item>

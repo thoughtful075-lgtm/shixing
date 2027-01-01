@@ -40,7 +40,7 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk Shixing-debug.apk
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose Shixing-debug.apk
           "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging Shixing-debug.apk > badging.txt
-          grep -F "package: name='com.shixing.app'" badging.txt
+          grep -F "package: name='com.shixing.guard'" badging.txt
           sha256sum Shixing-debug.apk > Shixing-debug.apk.sha256
       - uses: actions/upload-artifact@v7
         with:

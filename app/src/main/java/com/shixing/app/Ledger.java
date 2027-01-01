@@ -86,19 +86,20 @@ final class Ledger {
         return true;
     }
 
-    int start() { return p.getInt("start", 23 * 60); }
+    int start() { return p.getInt("start", 23 * 60 + 30); }
     int end() { return p.getInt("end", 7 * 60); }
     boolean quiet() {
         return p.getBoolean("quiet", false)
                 && Rules.inQuietHours(LocalTime.now().toSecondOfDay() / 60, start(), end());
     }
 
-    long quota(int minutes) {
-        return Rules.available(minutes, value("budget"), today("minutes"), value("cap"), today("opens"));
+    long quota(String id, int minutes) {
+        return Rules.available(minutes, value("budget"), today("minutes"), value("cap"), today("open." + id));
     }
 
-    void spend(long ms) {
+    void spend(String id, long ms) {
         SharedPreferences.Editor edit = add(p.edit(), "minutes", (int)(ms / Rules.MINUTE));
+        add(edit, "open." + id, 1);
         add(edit, "opens", 1).apply();
     }
 
